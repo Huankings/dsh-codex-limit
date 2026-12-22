@@ -254,8 +254,12 @@ export function handler(ctx, monitor) {
             : result,
         )
       }
+      if (p.action === 'percentHistory') {
+        if (!monitor.managed.locked) return reply(403, { error: '仅限服务器托管模式' })
+        return reply(200, await monitor.managed.history.read(p.days, p.page))
+      }
       if ((p.action === 'stats' || p.action === 'history') && !monitor.managed.allowHistory)
-        return reply(403, { error: '当前托管套餐不显示详细用量' })
+        return reply(403, { error: '当前托管套餐仅显示百分比' })
       if (p.action === 'stats') return reply(200, l.stats(p.days))
       if (p.action === 'history') {
         const history = queryHistory(l, p.days, p.page)

@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-limit",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "DSH · Codex 额度管理。5 小时与每周双周期限额、用量分析、重置卡、自愿联网统计与服务器托管。",
   "type": "module",
   "engines": {

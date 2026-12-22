@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { check, measure } from './rules.js'
 import { retryDelay } from './network.js'
+import { ManagedHistory } from './managed-history.js'
 
 const visibility = ['detailed', 'hoverDetails', 'compactHoverMoney', 'compactHoverTokens']
 export function visibleInfo(info, connected) {
@@ -54,6 +55,7 @@ export class Managed {
   constructor(monitor) {
     this.m = monitor
     this.l = monitor.ledger
+    this.history = new ManagedHistory(this)
     this.live = new Map()
     this.retryCount = 0
     this.retryAt = 0
@@ -73,7 +75,7 @@ export class Managed {
     return this.cached?.management
   }
   get allowHistory() {
-    return !this.locked || (!this.reason && this.cloud?.policy?.detailed === true)
+    return !this.locked
   }
   get reason() {
     if (!this.locked) return ''
@@ -83,12 +85,15 @@ export class Managed {
     return ''
   }
   persist(info) {
+    if (this.cached?.device !== info?.device || this.cached?.user !== info?.user || !info?.management?.report)
+      this.history.clear()
     this.cached = info
     if (info) this.l.sql('INSERT OR REPLACE INTO managed_view VALUES(1,?)').run(JSON.stringify(info))
     else this.l.sql('DELETE FROM managed_view WHERE id=1').run()
   }
   sync(state) {
     if (this.m.unloaded) return
+    this.lastSync = Date.now()
     const info = state.info,
       old = this.cached
     if (this.emergency && info?.management && old?.device === info.device) {
@@ -259,6 +264,7 @@ export class Managed {
     return data
   }
   close() {
+    this.history.clear()
     for (const req of this.live.values()) this.finishLocal(req)
     this.live.clear()
   }

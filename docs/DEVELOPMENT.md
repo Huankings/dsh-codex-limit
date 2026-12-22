@@ -13,6 +13,7 @@
 | `src/history.js`、`src/chart-data.js`、`src/display.js` | 用量归类、历史聚合、金额与 Token 展示 |
 | `src/network.js`、`src/license.js`、`src/telemetry.js` | HTTPS 校验、设备授权、推送及自愿统计 |
 | `src/managed.js` | 托管时锁定设置、额度预留、结算补偿和明细权限 |
+| `src/managed-history.js` | 托管历史百分比、分页游标、按授权与版本缓存、会话与工作区本地关联 |
 | `scripts/build.mjs` | 生成 lib/host.js 和 lib/client.js。改源文件后重新构建 |
 | `scripts/package.mjs`、`scripts/release-files.mjs`、`scripts/verify.mjs` | 版本、打包白名单、证书与服务标识校验、归档核验 |
 
@@ -59,6 +60,12 @@ npm.cmd run check:service
 - smoke:registry 在 npm 发布后验证裸包名安装。运行结果应是此次版本且各文件与归档一致。
 
 首次安装或切换包前，先结束生成中的任务并检查结算队列。请勿删除本地账本或直接编辑 DSH 凭据。开发截图、日志和临时配置分别留在 artifacts、.test-home 与 .local，提交前复查 git status。
+
+## 托管计费页的百分比
+
+1. 计费页仅在托管时改用 percentHistory。服务端按授权身份和当前套餐计算每笔消耗相对于单次限额的比例。当前周期已用、预留、剩余与所选日期范围的历史累计分开呈现。重置不删除历史。
+2. 查询返回本机请求的关联编号和必要分类数据。只用本机账本关联会话与工作区，其他设备的相关信息合并显示。用量占比按选中查询范围内的消耗合计计算。空时段和无法定价的记录需分别处理。
+3. 核对常规文本、悬浮和 aria-label。托管时不允许通过旧统计接口、原始数值选项或导出按钮获取明细。不要改动非托管页的金额及 Token 展示。回归时覆盖四种分组、三种排行、单开与双开、缓存失效和跨页查询。
 
 ## 合并前检查
 

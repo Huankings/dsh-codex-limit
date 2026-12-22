@@ -4,7 +4,7 @@ GitHub 保存源码、版本标签和可下载归档。DSH 输入纯包名时通
 
 ## 1. 准备新版本
 
-以从 1.0.0 更新到 1.0.1 为例。先完成修改、更新 CHANGELOG.md 和 README.md，并确保新版本号没有发布过。不要覆盖已经发布的 tgz。
+以下以补丁更新为例。先完成修改、更新 CHANGELOG.md 和 README.md，并确保新版本号没有发布过。发布新功能时可将示例里的 patch 改为 minor。不要覆盖已经发布的 tgz。
 
 ```powershell
 git status --short

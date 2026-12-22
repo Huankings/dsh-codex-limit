@@ -792,6 +792,110 @@
 .dcl .rank > div:last-child {
   text-align: right;
 }
+.dcl .quota-window {
+  padding: 13px 16px 16px;
+  margin: 10px 0;
+}
+.dcl .quota-window .between {
+  gap: 3px 14px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.dcl .quota-window .between:first-child {
+  color: var(--ink);
+  font-size: 14px;
+  margin-top: 0;
+}
+.dcl .quota-window .track {
+  margin-top: 9px;
+}
+.dcl .quota-lifetime {
+  display: flex;
+  gap: 4px 16px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  font-weight: 550;
+}
+.dcl .quota-lifetime span {
+  white-space: nowrap;
+}
+.dcl .quota-only {
+  color: var(--muted);
+  font-size: 13px;
+}
+.dcl .quota-plot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+  align-items: stretch;
+}
+.dcl .quota-scale {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 12px;
+  line-height: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: var(--muted);
+  margin-block: -5px;
+  text-align: right;
+}
+.dcl .quota-plot .bars {
+  grid-column: 1;
+  grid-row: 1;
+  background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+  border-block: 1px solid var(--line);
+  margin: 0;
+  height: 156px;
+}
+.dcl .quota-plot .axis-dates {
+  grid-column: 1;
+  margin-top: 8px;
+}
+.dcl .quota-plot .stack:empty,
+.dcl .quota-plot .bar i.no-usage {
+  min-height: 0;
+  height: 0;
+}
+.dcl .quota-rank-line {
+  height: 4px;
+  max-width: 340px;
+  background: var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-top: 7px;
+}
+.dcl .quota-rank-line i {
+  display: block;
+  background: light-dark(#1989be, #56b8ec);
+  height: 100%;
+  border-radius: 8px;
+}
+.dcl .quota-chart .chart-value {
+  font-size: 26px;
+}
+.dcl .quota-chart .chart-caption {
+  margin-bottom: 6px;
+}
+@container (max-width:410px) {
+  .dcl .quota-chart .chart-head {
+    grid-template-columns: 1fr;
+  }
+  .dcl .quota-chart .chart-head .tabs {
+    justify-self: start;
+  }
+  .dcl .quota-chart .chart-value {
+    font-size: 22px;
+  }
+  .dcl .quota-plot {
+    column-gap: 6px;
+  }
+  .dcl .quota-lifetime {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+}
 @container (max-width:580px) {
   .dcl .share-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));

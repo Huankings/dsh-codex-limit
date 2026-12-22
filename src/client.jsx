@@ -547,7 +547,8 @@ function Notice({ store }) {
       <section className="dcl dcl-consent" role="region" aria-label="插件使用统计">
         <strong>是否参与插件使用统计？</strong>
         <p>
-          同意后，约每分钟向{s.telemetry.serviceLabel} 发送随机安装标识、插件与 DSH 版本、今天是否调用过模型。当天首次调用时也会更新。
+          同意后，约每分钟向{s.telemetry.serviceLabel} 发送随机安装标识、插件与 DSH
+          版本、今天是否调用过模型。当天首次调用时也会更新。
         </p>
         <p>此统计不发送对话、文件、密钥或用量。拒绝不影响本地额度。服务器托管另行确认。</p>
         <div className="actions">
@@ -754,23 +755,30 @@ function Cards({ store, s, busy }) {
   )
 }
 
-function useStats(store, days, page = null) {
+function useStats(store, days, page = null, quota = null) {
+  const scope = quota?.scope
+  const unavailable = quota?.unavailable
   const [result, set] = useState(null)
   useEffect(() => {
+    if (unavailable) return
     const query = new AbortController()
     let timer
     async function load() {
       let stats
       try {
         stats = await store.request(
-          page === null ? { action: 'stats', days } : { action: 'history', days, page },
+          scope
+            ? { action: 'percentHistory', days, page: page ?? 0 }
+            : page === null
+              ? { action: 'stats', days }
+              : { action: 'history', days, page },
           query.signal,
         )
       } catch (e) {
         stats = { error: e.message }
       }
       if (query.signal.aborted || store.signal.aborted) return
-      set({ days, page, stats })
+      set({ days, page, stats, scope })
       timer = setTimeout(load, stats.indexing ? 700 : 8000)
     }
     load()
@@ -778,9 +786,10 @@ function useStats(store, days, page = null) {
       query.abort()
       clearTimeout(timer)
     }
-  }, [store, days, page])
+  }, [store, days, page, scope, unavailable])
   // Never apply an old range's indices to the new time scale while loading.
-  return result?.days === days && result.page === page ? result.stats : null
+  if (unavailable) return { error: unavailable }
+  return result?.days === days && result.page === page && result.scope === scope ? result.stats : null
 }
 
 function chartAmount(row, tokens) {
@@ -796,35 +805,63 @@ function chartPeriod(start, end) {
   return date(start) + ' – ' + to
 }
 
-function Chart({ days, stats, history }) {
+function quotaPct(n) {
+  if (!Number.isFinite(n)) return '—'
+  if (n > 0 && n < 0.01) return '<0.01%'
+  if (n > 99.99 && n < 100) return '>99.99%'
+  return n.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + '%'
+}
+function quotaScale(value) {
+  if (value <= 0) return 100
+  const unit = 10 ** Math.floor(Math.log10(value))
+  const peak = [1, 2, 5, 10].find((v) => v * unit >= value) ?? 10
+  return Math.max(0.02, peak * unit)
+}
+function QuotaSelector({ quota }) {
+  if (quota.keys.length === 1) return <span className="quota-only">{labels[quota.field]}</span>
+  return (
+    <Tabs
+      labels={quota.keys.map((k) => labels[k])}
+      at={quota.keys.indexOf(quota.field)}
+      set={(index) => quota.choose(quota.keys[index])}
+    />
+  )
+}
+
+function Chart({ days, stats, history, quota }) {
   const [ownMode, setOwnMode] = useState(0)
   const mode = history?.mode ?? ownMode,
     set = history?.setMode ?? setOwnMode
   const [active, select] = useState(null)
   const [highlight, emphasize] = useState(null)
   const chartId = React.useId()
-  const field = mode ? 'total' : 'money'
+  const field = quota?.field ?? (mode ? 'total' : 'money')
   const dimension = history?.dimension
+  const format = (row) => (quota ? quotaPct(row[field]) : chartAmount(row, mode))
   const series = React.useMemo(
     () => (dimension && stats?.data ? breakdown(stats, dimension, field) : null),
     [stats, dimension, field],
   )
   const columns = React.useMemo(() => {
-    if (!stats?.trend && !series) return []
-    return (series?.buckets ?? usageBuckets(stats, days)).map((row) => ({
+    if (!stats?.trend && !series && !stats?.data) return []
+    const rows =
+      series?.buckets ?? (quota ? breakdown(stats, 'feature', field).buckets : usageBuckets(stats, days))
+    return rows.map((row) => ({
       ...row,
       period:
-        series && days !== 1
+        (series || quota) && days !== 1
           ? new Date(row.start).toLocaleDateString('zh-CN', {
               year: 'numeric',
               month: 'long',
               day: 'numeric',
             })
           : chartPeriod(row.start, row.end),
-      amount: chartAmount(row, mode),
-      detail: num(row.requests) + ' 次请求 · ' + chartAmount(row, !mode),
+      amount: format(row),
+      detail: quota
+        ? '占本期用量 ' + (stats.summary[field] ? share(row[field], stats.summary[field]) : '—')
+        : num(row.requests) + ' 次请求 · ' + chartAmount(row, !mode),
     }))
-  }, [stats, days, mode, series])
+  }, [stats, days, mode, series, field])
   useEffect(() => {
     const clear = () => {
       select(null)
@@ -833,9 +870,10 @@ function Chart({ days, stats, history }) {
     clear()
     window.addEventListener('blur', clear)
     return () => window.removeEventListener('blur', clear)
-  }, [days, mode, dimension, history?.page])
+  }, [days, mode, field, dimension, history?.page])
   if (!stats || stats.error) return <p>{stats?.error || '载入用量中…'}</p>
-  const max = Math.max(1, ...columns.map((row) => row[field]))
+  const peak = Math.max(0, ...columns.map((row) => row[field] ?? 0))
+  const max = quota ? quotaScale(peak) : Math.max(1, peak)
   const current = columns[active]
   const focused = series?.legend.find((item) => item.name === highlight)
   const range = days === 1 ? '24 小时' : columns.length + ' 天'
@@ -869,94 +907,118 @@ function Chart({ days, stats, history }) {
     event.preventDefault()
   }
   return (
-    <div className={'chart' + (history ? ' history-chart' : '')}>
+    <div className={'chart' + (history ? ' history-chart' : '') + (quota ? ' quota-chart' : '')}>
       {history && <PeriodNav stats={stats} setPage={history.setPage} />}
       <div className="chart-head">
-        <b className="chart-value">{current?.amount ?? chartAmount(focused ?? stats.summary, mode)}</b>
-        <Tabs labels={['估算费用', 'Token']} at={mode} set={set} />
+        <b className="chart-value">{current?.amount ?? format(focused ?? stats.summary)}</b>
+        {quota ? (
+          <QuotaSelector quota={quota} />
+        ) : (
+          <Tabs labels={['估算费用', 'Token']} at={mode} set={set} />
+        )}
         <div className="chart-caption">
           <span>
             {current?.period ?? focused?.name ?? (history?.page ? '本期' : '过去 ' + range) + '合计'}
           </span>
           <span>
-            {current?.detail ??
-              num((focused ?? stats.summary).requests) +
-                ' 次请求 · ' +
-                chartAmount(focused ?? stats.summary, !mode)}
+            {quota
+              ? (current?.detail ??
+                (focused ? '占本期用量 ' + focused.percent : '按' + labels[field] + '折算'))
+              : (current?.detail ??
+                num((focused ?? stats.summary).requests) +
+                  ' 次请求 · ' +
+                  chartAmount(focused ?? stats.summary, !mode))}
           </span>
         </div>
       </div>
-      <div
-        className="bars"
-        tabIndex={0}
-        role="listbox"
-        aria-orientation="horizontal"
-        aria-label={range + '用量，按左右方向键查看各时段'}
-        aria-activedescendant={current ? chartId + '-' + active : undefined}
-        onPointerLeave={() => select(null)}
-        onPointerCancel={() => select(null)}
-        onBlur={() => select(null)}
-        onFocus={(e) => {
-          if (e.currentTarget.matches(':focus-visible')) select(last)
-        }}
-        onKeyDown={navigate}
-      >
-        {columns.map((row, i) => (
-          <div
-            className="bar"
-            key={i}
-            id={chartId + '-' + i}
-            role="option"
-            aria-selected={i === active}
-            aria-label={
-              row.period +
-              ' · ' +
-              row.amount +
-              ' · ' +
-              row.detail +
-              (row.segments?.map((s) => ' · ' + s.name + ' ' + chartAmount(s, mode)).join('') ?? '')
-            }
-            onPointerEnter={() => select(i)}
-            onPointerDown={() => select(i)}
-          >
-            {series ? (
-              <div className="stack" style={{ height: (100 * row[field]) / max + '%' }}>
-                {row.segments.map((part) => (
-                  <span
-                    key={part.name}
-                    data-series={part.name}
-                    data-highlighted={focused?.name === part.name}
-                    style={{
-                      flex: part[field] + ' 0 0',
-                      backgroundColor: part.color,
-                      opacity: focused && part.name !== focused.name ? 0.19 : 1,
-                    }}
-                  />
-                ))}
-              </div>
-            ) : (
-              <i style={{ height: (100 * row[field]) / max + '%' }} />
-            )}
+      <div className={quota ? 'quota-plot' : undefined}>
+        {quota && (
+          <div className="quota-scale" aria-hidden="true">
+            {[max, max / 2, 0].map((n) => (
+              <span key={n}>{quotaPct(n)}</span>
+            ))}
           </div>
-        ))}
-      </div>
-      {series ? (
-        <div className="axis-dates">
-          {[0, Math.floor(last / 2), last].map((i) => (
-            <span key={i} style={{ left: ((i + 0.5) / columns.length) * 100 + '%' }}>
-              {axis(columns[i].start)}
-            </span>
+        )}
+        <div
+          className="bars"
+          tabIndex={0}
+          role="listbox"
+          aria-orientation="horizontal"
+          aria-label={range + '用量，按左右方向键查看各时段'}
+          aria-activedescendant={current ? chartId + '-' + active : undefined}
+          onPointerLeave={() => select(null)}
+          onPointerCancel={() => select(null)}
+          onBlur={() => select(null)}
+          onFocus={(e) => {
+            if (e.currentTarget.matches(':focus-visible')) select(last)
+          }}
+          onKeyDown={navigate}
+        >
+          {columns.map((row, i) => (
+            <div
+              className="bar"
+              key={i}
+              id={chartId + '-' + i}
+              role="option"
+              aria-selected={i === active}
+              aria-label={
+                row.period +
+                ' · ' +
+                row.amount +
+                ' · ' +
+                row.detail +
+                (series ? row.segments.map((s) => ' · ' + s.name + ' ' + format(s)).join('') : '')
+              }
+              onPointerEnter={() => select(i)}
+              onPointerDown={() => select(i)}
+            >
+              {series ? (
+                <div className="stack" style={{ height: (100 * row[field]) / max + '%' }}>
+                  {row.segments.map((part) => (
+                    <span
+                      key={part.name}
+                      data-series={part.name}
+                      data-highlighted={focused?.name === part.name}
+                      style={{
+                        flex: '0 0 ' + (100 * part[field]) / row[field] + '%',
+                        backgroundColor: part.color,
+                        opacity: focused && part.name !== focused.name ? 0.19 : 1,
+                      }}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <i
+                  className={quota && !row[field] ? 'no-usage' : undefined}
+                  style={{ height: (100 * row[field]) / max + '%' }}
+                />
+              )}
+            </div>
           ))}
         </div>
-      ) : (
-        <div className="between">
-          <span>{axis(stats.since)}</span>
-          <span>{axis(stats.since + days * 43200000)}</span>
-          <span>现在</span>
-        </div>
+        {series || quota ? (
+          <div className="axis-dates">
+            {[0, Math.floor(last / 2), last].map((i) => (
+              <span key={i} style={{ left: ((i + 0.5) / columns.length) * 100 + '%' }}>
+                {axis(columns[i].start)}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <div className="between">
+            <span>{axis(stats.since)}</span>
+            <span>{axis(stats.since + days * 43200000)}</span>
+            <span>现在</span>
+          </div>
+        )}
+      </div>
+      {quota && !stats.summary.hasUsage && <div className="empty-history">这个时段暂无托管消耗</div>}
+      {quota && stats.summary.partial[field] && (
+        <small className="bad">部分历史请求无法按当前限额折算，已从占比中排除。</small>
       )}
-      {series && (
+      {series && (!quota || stats.summary.hasUsage) && (
         <HistoryLegend
+          quota={quota}
           key={dimension + mode + ':' + days + ':' + history.page}
           series={series}
           summary={stats.summary}
@@ -1102,13 +1164,14 @@ function PeriodNav({ stats, setPage }) {
   )
 }
 
-function HistoryLegend({ series, summary, field, current, emphasize }) {
+function HistoryLegend({ series, summary, field, current, emphasize, quota }) {
   const tokens = field === 'total'
   if (!series.legend.length) return <div className="empty-history">这个时段暂无模型调用</div>
   return (
     <>
       <div className="share-note">
-        本期{tokens ? ' Token' : '估算费用'}占比{current ? ' · 右侧为所选时段用量' : ''}
+        {quota ? '占本期用量' : '本期' + (tokens ? ' Token' : '估算费用') + '占比'}
+        {current ? (quota ? ' · 右侧为所选时段占' + labels[field] + '的比例' : ' · 右侧为所选时段用量') : ''}
       </div>
       <div
         className="share-list"
@@ -1127,26 +1190,38 @@ function HistoryLegend({ series, summary, field, current, emphasize }) {
             <span className="share-name">{item.name}</span>
             <div>
               <strong>{item.percent}</strong>
-              {current && <span>{chartAmount(current.parts.get(item.name) ?? {}, tokens)}</span>}
+              {current && (
+                <span>
+                  {quota
+                    ? quotaPct(current.parts.get(item.name)?.[field] ?? 0)
+                    : chartAmount(current.parts.get(item.name) ?? {}, tokens)}
+                </span>
+              )}
             </div>
           </div>
         ))}
       </div>
-      {!summary[field] && <small>本期{tokens ? 'Token' : '已计价金额'}合计为零，暂无可计算的占比。</small>}
+      {!summary[field] && (
+        <small>
+          {quota
+            ? '本期可计入的消耗为零，暂无占比。'
+            : '本期' + (tokens ? 'Token' : '已计价金额') + '合计为零，暂无可计算的占比。'}
+        </small>
+      )}
     </>
   )
 }
 
-function Analysis({ store }) {
+function Analysis({ store, quota }) {
   const [range, setRange] = useState(0)
   const [page, setPage] = useState(0)
   const [dimension, setDimension] = useState('feature')
   const [mode, setMode] = useState(0)
   const [group, setGroup] = useState(0)
   const days = [7, 30, 1][range]
-  const stats = useStats(store, days, page),
+  const stats = useStats(store, days, page, quota),
     u = stats?.summary
-  const field = mode ? 'total' : 'money'
+  const field = quota?.field ?? (mode ? 'total' : 'money')
   const sessions = store.ctx.get('sessions')?.list?.getSnapshot()?.byId
   const ranking = u
     ? [...stats[['session', 'model', 'workspace'][group]]].sort((a, b) => b[field] - a[field]).slice(0, 100)
@@ -1158,6 +1233,7 @@ function Analysis({ store }) {
         '其他调用'
       : r.name || '其他调用'
   function download() {
+    if (quota) return
     const a = document.createElement('a')
     a.download = 'dsh-usage-' + days + 'd-' + page + '.json'
     const shares = breakdown(stats, dimension, field).legend
@@ -1172,7 +1248,11 @@ function Analysis({ store }) {
   return (
     <section className="analysis" aria-busy={!stats}>
       <h2>用量历史记录</h2>
-      <p>查看本机 DSH 的模型消耗和各项用量占比，包含本机自定义与托管期间的请求。</p>
+      <p>
+        {quota
+          ? '汇总同一授权下的托管消耗。柱高表示占单次限额的比例，跨周期累计可超过 100%。'
+          : '查看本机 DSH 的模型消耗和各项用量占比，包含本机自定义与托管期间的请求。'}
+      </p>
       <div className="history-controls">
         <Tabs
           labels={['7 天', '30 天', '24 小时']}
@@ -1186,60 +1266,114 @@ function Analysis({ store }) {
         />
         <GroupPicker value={dimension} onChange={setDimension} />
       </div>
-      <Chart days={days} stats={stats} history={{ dimension, page, setPage, mode, setMode }} />
+      <Chart quota={quota} days={days} stats={stats} history={{ dimension, page, setPage, mode, setMode }} />
       {u && (
         <>
           {stats.indexing && <small>正在核对历史请求来源…</small>}
           <section className="rankings">
             <div className="between">
               <h2>{['聊天用量排行', '模型用量排行', '工作区用量排行'][group]}</h2>
-              <button onClick={download}>导出统计</button>
+              {!quota && <button onClick={download}>导出统计</button>}
             </div>
-            <p>按本期{mode ? ' Token 消耗' : '估算费用'}从高到低排列。</p>
+            <p>
+              {quota
+                ? '按本期用量占比排序，右侧为占' + labels[field] + '的比例。'
+                : '按本期' + (mode ? ' Token 消耗' : '估算费用') + '从高到低排列。'}
+            </p>
             <Tabs labels={['会话', '模型', '工作区']} at={group} set={setGroup} />
             {ranking.map((r, i) => (
               <div className="rank" key={r.name}>
                 <span>{i + 1}</span>
                 <div>
                   <strong>{nameOf(r)}</strong>
-                  <small>
-                    {num(r.requests)} 次请求 · {chartAmount(r, !mode)}
-                  </small>
+                  {quota ? (
+                    <div className="quota-rank-line">
+                      <i style={{ width: (u[field] ? (r[field] / u[field]) * 100 : 0) + '%' }} />
+                    </div>
+                  ) : (
+                    <small>
+                      {num(r.requests)} 次请求 · {chartAmount(r, !mode)}
+                    </small>
+                  )}
                 </div>
                 <div>
-                  <strong>{chartAmount(r, mode)}</strong>
-                  <small>{u[field] ? share(r[field], u[field]) : '—'}</small>
+                  <strong>{quota ? quotaPct(r[field]) : chartAmount(r, mode)}</strong>
+                  <small>
+                    {quota ? '本期占比 ' : ''}
+                    {u[field] ? share(r[field], u[field]) : '—'}
+                  </small>
                 </div>
               </div>
             ))}
-            {!u.requests && <p>这个时段尚无模型调用。</p>}
+            {(quota ? !u.hasUsage : !u.requests) && <p>这个时段尚无模型调用。</p>}
           </section>
           <section>
             <h2>用量明细</h2>
-            <Row name="模型请求" hint={'其中 ' + num(u.estimated) + ' 次为中断或未上报用量的估算'}>
-              {num(u.requests)} 次
-            </Row>
-            <Row name="输入 Token" hint={'缓存命中 ' + num(u.hit) + ' · 未命中及写入 ' + num(u.miss)}>
-              {num(u.hit + u.miss)}
-            </Row>
-            <Row name="输出 Token">{num(u.output)}</Row>
+            {quota ? (
+              <>
+                <Row name={'累计消耗占' + labels[field]}>{quotaPct(u[field])}</Row>
+                <Row name="输入消耗占比">
+                  {u[field] ? share(Math.max(0, u[field] - u[field + 'Output']), u[field]) : '—'}
+                </Row>
+                <Row name="输出消耗占比">{u[field] ? share(u[field + 'Output'], u[field]) : '—'}</Row>
+                <small>按当前套餐的计量范围折算。其他设备的会话和工作区合并显示。</small>
+              </>
+            ) : (
+              <>
+                <Row name="模型请求" hint={'其中 ' + num(u.estimated) + ' 次为中断或未上报用量的估算'}>
+                  {num(u.requests)} 次
+                </Row>
+                <Row name="输入 Token" hint={'缓存命中 ' + num(u.hit) + ' · 未命中及写入 ' + num(u.miss)}>
+                  {num(u.hit + u.miss)}
+                </Row>
+                <Row name="输出 Token">{num(u.output)}</Row>
+              </>
+            )}
           </section>
         </>
       )}
     </section>
   )
 }
-function Recent({ store }) {
-  const stats = useStats(store, 7)
+function Recent({ store, quota }) {
+  const stats = useStats(store, 7, null, quota)
   return (
     <section>
       <h2>最近的套餐用量</h2>
-      <p>过去 7 天的模型消耗，重置额度不会清除历史记录。</p>
-      <Chart days={7} stats={stats} />
+      <p>
+        {quota
+          ? '过去 7 天，每根柱表示当天消耗占单次限额的比例。重置后保留历史，累计可超过 100%。'
+          : '过去 7 天的模型消耗，重置额度不会清除历史记录。'}
+      </p>
+      <Chart days={7} stats={stats} quota={quota} />
     </section>
   )
 }
-function Overview({ s, busy, store }) {
+function ManagedWindow({ w, report }) {
+  const current = report?.windows?.find((x) => x.key === w.key)
+  const left = current?.leftPct ?? w.percent
+  return (
+    <div className="window quota-window" aria-label={labels[w.key]}>
+      <div className="between">
+        <strong>{labels[w.key]}</strong>
+        <strong className={w.blocked ? 'bad' : ''}>剩余 {current ? quotaPct(left) : pct(w)}</strong>
+      </div>
+      <div className="between">
+        <span>{until(w.end)}</span>
+        {current && (
+          <span>
+            已用 {quotaPct(current.usedPct)}
+            {current.heldPct > 0 ? ' · 预留 ' + quotaPct(current.heldPct) : ''}
+          </span>
+        )}
+      </div>
+      <div className="track">
+        <div style={{ width: Math.min(100, Math.max(0, left)) + '%' }} />
+      </div>
+    </div>
+  )
+}
+function Overview({ s, busy, store, quota }) {
   const ws = s.windows.filter((w) => w.on)
   return (
     <>
@@ -1247,47 +1381,58 @@ function Overview({ s, busy, store }) {
         <Gauge size={26} />
         <div>
           <strong>{s.managed ? '已开启服务器托管 · ' + s.cfg.plan : 'DSH 的模型调用共用本地额度'}</strong>
-          <small>统计当前宿主中的对话、子智能体及自动化模型请求。</small>
+          <small>
+            {quota
+              ? '同一授权下的托管设备共享额度，仅显示百分比。'
+              : '统计当前宿主中的对话、子智能体及自动化模型请求。'}
+          </small>
         </div>
       </div>
       <section>
         <h2>当前套餐</h2>
         <p>
           {s.managed
-            ? s.reason ||
-              (s.cfg.detailed
-                ? '同一授权下的托管设备共享额度。用量图表显示本机记录。'
-                : '同一授权下的托管设备共享额度。服务器已隐藏详细消耗。')
+            ? s.reason || '当前限额由服务器管理，历史用量按当前套餐折算。'
             : '在设置的「Codex 额度管理」中更改名称和限额。套餐名称仅用于本地展示。'}
         </p>
         <Messages s={s} />
         <Row name={'DeepSeek Harness ' + s.cfg.plan} hint={s.managed ? '服务器统一管理' : '本地自定义套餐'}>
           <span className="tag">{s.cfg.enabled ? '已开启限制' : '仅统计'}</span>
         </Row>
-        {s.managed && s.cfg.detailed && s.authorization?.info?.management?.totals && (
-          <Row name="托管累计用量" hint="所有托管设备合计，重置额度不会清除历史">
-            {cash(s.authorization.info.management.totals.money)} ·{' '}
-            {num(s.authorization.info.management.totals.total)} Token
+        {quota?.report?.windows?.length > 0 && (
+          <Row name="托管累计用量" hint="自首次托管起，按当前单次限额折算，可超过 100%">
+            <div className="quota-lifetime">
+              {quota.report.windows.map((w) => (
+                <span key={w.key}>
+                  {labels[w.key]} · {w.partial ? '部分 ' : ''}
+                  {quotaPct(w.lifetimePct)}
+                </span>
+              ))}
+            </div>
           </Row>
         )}
       </section>
       <section>
         <h2>套餐限额</h2>
-        <p>任一启用的限额耗尽时停止任务。金额按模型价格估算。</p>
-        {ws.map((w) => (
-          <WindowCard
-            key={w.key + ':' + s.managed + ':' + s.cfg.detailed}
-            w={w}
-            detailed={s.cfg.detailed}
-            locked={s.managed && !s.cfg.detailed}
-          />
-        ))}
+        <p>任一启用的限额耗尽时停止任务。{!quota && '金额按模型价格估算。'}</p>
+        {ws.map((w) =>
+          quota ? (
+            <ManagedWindow key={w.key} w={w} report={quota.report} />
+          ) : (
+            <WindowCard
+              key={w.key + ':' + s.managed + ':' + s.cfg.detailed}
+              w={w}
+              detailed={s.cfg.detailed}
+              locked={s.managed && !s.cfg.detailed}
+            />
+          ),
+        )}
         {!ws.length && <p>两项限额均已关闭</p>}
-        {ws.some((w) => w.unknown && w.mode === 'money') && (
+        {!quota && ws.some((w) => w.unknown && w.mode === 'money') && (
           <small className="bad">本周期存在未定价的模型请求，费用统计可能不完整。</small>
         )}
       </section>
-      {(!s.managed || s.cfg.detailed) && <Recent store={store} />}
+      <Recent store={store} quota={quota} />
       <Cards store={store} s={s} busy={busy} />
     </>
   )
@@ -1296,6 +1441,22 @@ function Page({ store }) {
   const { s, busy, error, section, nav } = store.useData(true),
     [tab, set] = useState(0)
   const viewport = useRef(null)
+  const [selected, choose] = useState('week')
+  const info = s?.authorization?.info
+  const report = info?.management?.report
+  const keys = (s?.windows ?? []).filter((w) => w.on).map((w) => w.key)
+  const quota = s?.managed
+    ? {
+        keys,
+        field: keys.includes(selected) ? selected : keys[0],
+        choose,
+        report,
+        scope: [info?.user, info?.device, report?.revision].join('/'),
+        unavailable:
+          s.reason || (!keys.length ? '当前没有启用的限额' : !report ? '当前服务器尚未启用百分比历史。' : ''),
+      }
+    : null
+  const context = quota ? 'managed-' + info?.user + '-' + info?.device : 'local'
   useEffect(() => {
     set(0)
     const t = requestAnimationFrame(() => {
@@ -1329,11 +1490,9 @@ function Page({ store }) {
         {error && <p className="bad">{error}</p>}
         {s &&
           (tab === 0 ? (
-            <Overview s={s} store={store} busy={busy} />
-          ) : s.managed && !s.cfg.detailed ? (
-            <p>服务器已关闭详细消耗展示。仍可在「概览」查看剩余百分比和重置时间。</p>
+            <Overview key={context} s={s} store={store} busy={busy} quota={quota} />
           ) : (
-            <Analysis store={store} />
+            <Analysis key={context} store={store} quota={quota} />
           ))}
       </div>
     </div>

@@ -28,6 +28,7 @@ const palette = ['#43bafa', '#ffb236', '#27ca91', '#e690c9', '#af90ff', '#31c8cf
 const blank = () => ({ money: 0, total: 0, requests: 0, unknown: 0 })
 function accumulate(to, row) {
   for (const field of ['money', 'total', 'requests', 'unknown']) to[field] += row[field] || 0
+  for (const key of ['five', 'week']) if (row[key] != null) to[key] = (to[key] ?? 0) + row[key]
 }
 export function share(value, total) {
   if (!value || !total) return '0%'
@@ -39,7 +40,12 @@ export function share(value, total) {
 /** One color per category across the whole period, with daily stacks on the same absolute scale. */
 export function breakdown(stats, dimension, field) {
   const groups = new Map()
-  const buckets = stats.intervals.map((interval) => ({ ...interval, ...blank(), parts: new Map() }))
+  const buckets = stats.intervals.map((interval) => ({
+    ...interval,
+    ...blank(),
+    [field]: 0,
+    parts: new Map(),
+  }))
   for (const row of stats.data) {
     const name = row[dimension] || '未知'
     const bucket = buckets[row.slot]

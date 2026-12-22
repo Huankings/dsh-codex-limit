@@ -242,16 +242,63 @@ export async function localSite() {
       assert(!/已用|¥/.test(await page.locator('.dcl-tip').innerText()))
       await page.keyboard.press('Escape')
       await btn('使用情况和计费').click()
-      await page.locator('.window .extra').first().waitFor()
+      const view = page.locator('.dcl-page')
+      const plot = view.locator('.quota-chart .bar')
+      const assertPercentOnly = async () => {
+        const content = await view.evaluate((el) =>
+          [
+            el.innerText,
+            ...Array.from(
+              el.querySelectorAll('[aria-label],[title]'),
+              (node) => node.getAttribute('aria-label') || node.title,
+            ),
+          ].join(' '),
+        )
+        assert(!/¥|￥|Token|人民币|估算费用|CNY|已使用 [/] 上限/i.test(content), content.slice(0, 500))
+        assert.equal(await view.locator('.window .extra').count(), 0)
+        assert.equal(await btn('导出统计').count(), 0)
+      }
+      await plot.first().waitFor()
+      assert.equal(await plot.count(), 7)
+      await assertPercentOnly()
+      const only = await api('percentHistory', { days: 7, page: 0 })
+      assert(only.summary.week > 0 && only.summary.five > only.summary.week)
+      assert(
+        !/"(?:requests|money|total|hit|miss|output|limit|held|rates|usage|cost|token|tokens|id|ref)":/.test(
+          JSON.stringify(only),
+        ),
+      )
+      for (const action of ['history', 'stats']) {
+        const r = await page.request.post(new URL('/dsh-codex-limit/api', page.url()).href, {
+          headers: { 'x-dsh-limit': '1', origin: new URL(page.url()).origin },
+          data: { action, days: 7, page: 0 },
+        })
+        assert.equal(r.status(), 403)
+      }
       await setVisibility(false, false)
-      assert.equal(await page.locator('.window .extra').count(), 0)
-      assert.equal(await page.locator('.window').first().getAttribute('aria-disabled'), 'true')
+      await assertPercentOnly()
       await btn('分析').click()
-      await page.getByText(/服务器已关闭详细消耗/).waitFor()
-      assert.equal(await btn('导出统计').count(), 0)
+      await view.locator('.share').first().waitFor()
+      await assertPercentOnly()
+      await view.getByText('5 小时限额', { exact: true }).click()
+      await plot.last().hover()
+      await assertPercentOnly()
+      await btn('30 天').click()
+      await page.waitForFunction(() => document.querySelectorAll('.dcl-page .bar').length === 30)
+      await btn('24 小时').click()
+      await page.waitForFunction(() => document.querySelectorAll('.dcl-page .bar').length === 24)
+      await plot.last().hover()
+      await assertPercentOnly()
+      await btn('上一时段').click()
+      await view.getByText('这个时段暂无托管消耗').waitFor()
+      await btn('下一时段').click()
+      await view.locator('.share').first().waitFor()
+      await btn('模型').click()
+      await btn('工作区').click()
+      await assertPercentOnly()
       await page.locator('.back').click()
       await setVisibility(true, true)
-      console.log('OK · 托管可见性默认关闭，旧密钥动态同步，悬浮与展开独立，权限收回后关闭卡片与导出')
+      console.log('OK · 托管概览、分析及悬浮均为百分比，切换权限后仍不返回原始统计或导出，侧栏遵循服务器策略')
       const charged = await until((s) => s.managed && s.windows[0].used > 0 && !s.active)
       assert.equal(charged.windows[0].used, charged.windows[1].used)
       const user = charged.authorization.info.user
