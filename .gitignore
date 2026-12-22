@@ -1,0 +1,15 @@
+node_modules/
+.test-home/
+.local/
+artifacts/
+dist/
+lib/
+.npmrc
+.env*
+*.log
+*.pem
+*.key
+*.pfx
+*.sqlite*
+*.tgz
+!releases/*.tgz

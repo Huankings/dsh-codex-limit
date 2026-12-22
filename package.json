@@ -1,0 +1,79 @@
+{
+  "name": "dsh-codex-limit",
+  "version": "1.0.0",
+  "description": "DSH · Codex 额度管理。5 小时与每周双周期限额、用量分析、重置卡、自愿联网统计与服务器托管。",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13",
+    "dsh": ">=0.3.0-rc.4"
+  },
+  "main": "./lib/host.js",
+  "exports": {
+    ".": "./lib/host.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "icon": "./icon.svg",
+  "files": [
+    "src/*.js",
+    "lib/host.js",
+    "lib/client.js",
+    "service.json",
+    "cordis.patch.yml",
+    "icon.svg",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/*.test.js",
+    "package": "npm run build && node scripts/package.mjs",
+    "verify": "node scripts/verify.mjs",
+    "smoke": "node scripts/smoke.mjs --verify-remote-ui",
+    "smoke:registry": "node scripts/smoke.mjs --registry-install",
+    "smoke:local": "npm run build && node scripts/package.mjs --dev && node scripts/smoke.mjs",
+    "smoke:server": "npm run build && node scripts/package.mjs --dev && node scripts/smoke.mjs --with-server",
+    "check:service": "node scripts/verify.mjs --network"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-ui-session"
+      ]
+    }
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.10",
+    "playwright-core": "^1.56.1",
+    "prettier": "3.5.3"
+  },
+  "author": "Huankings",
+  "license": "UNLICENSED",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Huankings/dsh-codex-limit.git"
+  },
+  "homepage": "https://github.com/Huankings/dsh-codex-limit#readme",
+  "bugs": {
+    "url": "https://github.com/Huankings/dsh-codex-limit/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "quota",
+    "usage"
+  ]
+}
